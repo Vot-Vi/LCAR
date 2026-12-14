@@ -1,0 +1,4 @@
+
+La compilación es 
+
+nvcc -O3 -Xcompiler -fopenmp -I$PAPI_HOME/include SGD_Paralelo_Cuda.cu nn_gpu.cu -o neural_network -L$PAPI_HOME/lib -Xlinker -rpath -Xlinker $PAPI_HOME/lib -lcublas -lpapi
