@@ -10,6 +10,34 @@
 #include "nn_gpu.h"
 #include "papi_monitor.h"
 
+int fast_module(int m, int n){
+    if (m < n) {
+        return m;
+    } else {
+        return m % n;
+    }
+}
+
+int mod_test(int m, int n) {
+    return m % n;
+}
+
+int fast_module2(int m, int n) {
+    int resto = m;
+    while (resto >= n) {
+        resto -= n;
+    }
+    return resto;
+}
+
+int fast_module3(int m, int n) {
+    if ((n & (n - 1)) == 0) {
+        return m & (n - 1);
+    }
+
+    return m % n;
+}
+
 float RELU_derivative(float x){
     if (x>0) return 1;
     else return 0;
@@ -1175,13 +1203,13 @@ static void benchmark_activation_host(
 int main()
 {
 
-    double start_total = omp_get_wtime();
-
     printf("\n========== MAIN GPU EJECUTANDO ==========\n");
 
     // =====================================
     // CONFIGURACION DE LA RED NEURONAL
     // =====================================
+
+    double start_total = omp_get_wtime();
 
     NeuralNetwork *neuralnet =
         (NeuralNetwork *)malloc(sizeof(NeuralNetwork));
@@ -1242,7 +1270,7 @@ int main()
     int input_size = 1;
     int n_examples = 1 << 20;
     int n_epochs = 16;
-    int batch_size = 512;
+    int batch_size = 1024;
 
     float learning_rate = 0.01f;
 
@@ -1313,7 +1341,7 @@ int main()
     papi_monitor_start(&papi);
 
     int layer_status = NN_Layer_innit(
-        neuralnet, 0, input_size, 8, actfunction
+        neuralnet, 0, input_size, 64, actfunction
     );
 
     papi_monitor_stop(&papi, "NN_Layer_innit - Capa 0");
@@ -1325,7 +1353,7 @@ int main()
     papi_monitor_start(&papi);
 
     layer_status = NN_Layer_innit(
-        neuralnet, 1, 8, 8, actfunction
+        neuralnet, 1, 64, 64, actfunction
     );
 
     papi_monitor_stop(&papi, "NN_Layer_innit - Capa 1");
@@ -1337,7 +1365,7 @@ int main()
     papi_monitor_start(&papi);
 
     layer_status = NN_Layer_innit(
-        neuralnet, 2, 8, 8, actfunction
+        neuralnet, 2, 64, 64, actfunction
     );
 
     papi_monitor_stop(&papi, "NN_Layer_innit - Capa 2");
@@ -1349,7 +1377,7 @@ int main()
     papi_monitor_start(&papi);
 
     layer_status = NN_Layer_innit(
-        neuralnet, 3, 8, out_size, actfunction
+        neuralnet, 3, 64, out_size, actfunction
     );
 
     papi_monitor_stop(&papi, "NN_Layer_innit - Capa 3");
@@ -1662,9 +1690,15 @@ printf("========================================\n\n");
     // CICLO DE ENTRENAMIENTO
     // =====================================
 
+    double training_time = 0.0;
+
     for (int epoch = 0; epoch < n_epochs; epoch++)
     {
         printf("\nEpoch %d/%d\n", epoch + 1, n_epochs);
+
+        cudaDeviceSynchronize();
+
+        double start_epoch = omp_get_wtime();
 
         // Recorrer todos los minibatches
         for (int start = 0; start < n_examples; start += batch_size)
@@ -1729,6 +1763,22 @@ printf("========================================\n\n");
             }
         }
 
+        cudaDeviceSynchronize();
+
+        double end_epoch = omp_get_wtime();
+
+        training_time += end_epoch - start_epoch;
+
+        printf("\n====================================\n");
+        printf("RESULTADOS DE RENDIMIENTO GPU\n");
+        printf("====================================\n");
+
+        printf("Tiempo entrenamiento GPU: %.6f segundos\n",
+            training_time);
+
+        printf("Tiempo promedio por epoca: %.6f segundos\n",
+            training_time / n_epochs);
+
     // =================================
     // EVALUAR PERDIDA DESPUES DEL EPOCH
     // =================================
@@ -1768,6 +1818,8 @@ double final_loss = NN_gpu_evaluate_loss(
     batch_size,
     actfunction
 );
+
+double end_total = omp_get_wtime();
 
 printf("\n========================================\n");
 printf("ENTRENAMIENTO FINALIZADO\n");
@@ -1839,7 +1891,6 @@ if (NN_gpu_forward(
     papi_monitor_destroy(&papi);
     PAPI_shutdown();
 
-    double end_total = omp_get_wtime();
 
     printf("\n====================================\n");
     printf("TIEMPO TOTAL DE EJECUCION: %.6f segundos\n",

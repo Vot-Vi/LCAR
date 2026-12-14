@@ -94,6 +94,7 @@ __global__ void backward_delta_kernel(
     d_dz[idx] = d_da[idx] * derivative;
 }
 
+
 __global__ void bias_gradient_kernel(
     const float *d_dz,
     float *d_grad_bias,
@@ -101,20 +102,45 @@ __global__ void bias_gradient_kernel(
     int batch_size
 )
 {
-    int neuron = blockIdx.x * blockDim.x + threadIdx.x;
+    int neuron = blockIdx.x;
 
-    if (neuron >= output_size)
-        return;
+    extern __shared__ float shared_sum[];
+
+    int tid = threadIdx.x;
 
     float sum = 0.0f;
 
-    for (int b = 0; b < batch_size; b++)
+    // Cada hilo suma una parte del minibatch
+    for (int b = tid; b < batch_size; b += blockDim.x)
     {
         sum += d_dz[neuron + b * output_size];
     }
 
-    d_grad_bias[neuron] = sum / batch_size;
+    shared_sum[tid] = sum;
+
+    __syncthreads();
+
+    // Reducción paralela dentro del bloque
+    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1)
+    {
+        if (tid < stride)
+        {
+            shared_sum[tid] += shared_sum[tid + stride];
+        }
+
+        __syncthreads();
+    }
+
+    // Un hilo escribe el gradiente promedio
+    if (tid == 0)
+    {
+        d_grad_bias[neuron] =
+            shared_sum[0] / batch_size;
+    }
 }
+
+
+
 
 __global__ void sgd_update_kernel(
     float *parameters,
@@ -276,9 +302,13 @@ int NN_backward_gpu(
             ==================================
         */
 
-        int bias_blocks = (out + threads - 1) / threads;
+        int bias_threads = 256;
 
-        bias_gradient_kernel<<<bias_blocks, threads>>>(
+        bias_gradient_kernel<<<
+            out,
+            bias_threads,
+            bias_threads * sizeof(float)
+        >>>(
             L->d_dz,
             L->d_grad_bias,
             out,
@@ -332,15 +362,6 @@ int NN_backward_gpu(
         }
     }
 
-    cudaError_t err = cudaDeviceSynchronize();
-
-    if (err != cudaSuccess)
-    {
-        printf("Error sincronizando Backpropagation: %s\n",
-               cudaGetErrorString(err));
-        return -1;
-    }
-
     return 0;
 }
 
@@ -392,10 +413,6 @@ int NN_gpu_update(
         if (cudaGetLastError() != cudaSuccess) {
             return -1;
         }
-    }
-
-    if (cudaDeviceSynchronize() != cudaSuccess) {
-        return -1;
     }
 
     return 0;
